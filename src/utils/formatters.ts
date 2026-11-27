@@ -1,13 +1,37 @@
 import type { SaleRecord } from '../types.ts';
 
+const USD_INT_FORMATTER = new Intl.NumberFormat('es-ES', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 0,
+  maximumFractionDigits: 0,
+});
+
+const USD_DEC_FORMATTER = new Intl.NumberFormat('es-ES', {
+  style: 'currency',
+  currency: 'USD',
+  minimumFractionDigits: 2,
+  maximumFractionDigits: 2,
+});
+
+const SHORT_DATE_FORMATTER = new Intl.DateTimeFormat('es-ES', {
+  day: '2-digit',
+  month: 'short',
+  year: 'numeric',
+});
+
+const DATE_TIME_FORMATTER = new Intl.DateTimeFormat('es-ES', {
+  day: '2-digit',
+  month: 'short',
+  hour: '2-digit',
+  minute: '2-digit',
+});
+
 export function formatUsd(amount: number, privacyMode = false): string {
   if (privacyMode) return '•••••';
-  return new Intl.NumberFormat('es-ES', {
-    style: 'currency',
-    currency: 'USD',
-    minimumFractionDigits: amount % 1 === 0 ? 0 : 2,
-    maximumFractionDigits: 2,
-  }).format(amount);
+  return amount % 1 === 0
+    ? USD_INT_FORMATTER.format(amount)
+    : USD_DEC_FORMATTER.format(amount);
 }
 
 export function formatShortDate(iso: string): string {
@@ -15,23 +39,14 @@ export function formatShortDate(iso: string): string {
   const normalized = iso.length === 10 ? `${iso}T12:00:00Z` : iso;
   const date = new Date(normalized);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('es-ES', {
-    day: '2-digit',
-    month: 'short',
-    year: 'numeric',
-  }).format(date);
+  return SHORT_DATE_FORMATTER.format(date);
 }
 
 export function formatDateTime(iso: string | null): string {
   if (!iso) return '—';
   const date = new Date(iso);
   if (Number.isNaN(date.getTime())) return '—';
-  return new Intl.DateTimeFormat('es-ES', {
-    day: '2-digit',
-    month: 'short',
-    hour: '2-digit',
-    minute: '2-digit',
-  }).format(date);
+  return DATE_TIME_FORMATTER.format(date);
 }
 
 export function daysUntilDate(dateStr: string): number {
@@ -74,6 +89,16 @@ export function displayDomain(url: string): string {
   try {
     const parsed = new URL(url);
     return parsed.host + (parsed.pathname !== '/' ? parsed.pathname : '');
+  } catch {
+    return url;
+  }
+}
+
+export function displayRepoPath(url: string): string {
+  try {
+    const parsed = new URL(url);
+    const cleanPath = parsed.pathname.replace(/\.git$/i, '').replace(/\/$/, '');
+    return `${parsed.host}${cleanPath}`;
   } catch {
     return url;
   }

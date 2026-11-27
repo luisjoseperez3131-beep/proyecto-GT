@@ -2,6 +2,8 @@ import { useEffect, useState } from 'react';
 import {
   Check,
   Copy,
+  ExternalLink,
+  GitBranch,
   Globe,
   KeyRound,
   Lock,
@@ -20,7 +22,7 @@ import type {
   SiteCategory,
   StudioSettings,
 } from '../types.ts';
-import { displayDomain, isSafeHttpUrl } from '../utils/formatters.ts';
+import { displayDomain, displayRepoPath, isSafeHttpUrl } from '../utils/formatters.ts';
 
 const CATEGORIES: SiteCategory[] = [
   'Tienda online',
@@ -219,6 +221,7 @@ interface SiteFormModalProps {
     publishedDate: string;
     nextBillingDate: string;
     logoUrl: string;
+    repoUrl: string;
     isOwner: boolean;
     ownerLabel: string;
   }) => Promise<string | null>;
@@ -241,8 +244,10 @@ export function SiteFormModal({
   const [publishedDate, setPublishedDate] = useState('');
   const [nextBillingDate, setNextBillingDate] = useState('');
   const [logoUrl, setLogoUrl] = useState('');
+  const [repoUrl, setRepoUrl] = useState('');
   const [isOwner, setIsOwner] = useState(true);
   const [ownerLabel, setOwnerLabel] = useState('Luis Perez (Propietario)');
+  const [copiedGuard, setCopiedGuard] = useState(false);
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
@@ -264,6 +269,7 @@ export function SiteFormModal({
         setPublishedDate(site.publishedDate || today);
         setNextBillingDate(site.nextBillingDate || nextMonthStr);
         setLogoUrl(site.logoUrl || '');
+        setRepoUrl(site.repoUrl || '');
         setIsOwner(site.isOwner);
         setOwnerLabel(site.ownerLabel);
       } else {
@@ -276,9 +282,11 @@ export function SiteFormModal({
         setPublishedDate(today);
         setNextBillingDate(nextMonthStr);
         setLogoUrl('');
+        setRepoUrl('');
         setIsOwner(true);
         setOwnerLabel('Luis Perez (Propietario)');
       }
+      setCopiedGuard(false);
       setError('');
       setConfirmDelete(false);
     }
@@ -290,6 +298,11 @@ export function SiteFormModal({
     e.preventDefault();
     if (!isSafeHttpUrl(url.trim())) {
       setError('Ingresa una URL válida que comience con https:// o http://');
+      return;
+    }
+    const cleanRepoUrl = repoUrl.trim();
+    if (cleanRepoUrl && !isSafeHttpUrl(cleanRepoUrl)) {
+      setError('La URL del repositorio debe comenzar con https:// o http://');
       return;
     }
     setError('');
@@ -305,6 +318,7 @@ export function SiteFormModal({
       publishedDate,
       nextBillingDate,
       logoUrl: logoUrl.trim(),
+      repoUrl: cleanRepoUrl,
       isOwner,
       ownerLabel: ownerLabel.trim() || (isOwner ? 'Luis Perez (Propietario)' : 'Terceros'),
     });
@@ -464,8 +478,78 @@ export function SiteFormModal({
             />
           </div>
 
-          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 dark:border-slate-800 dark:bg-[#0E1117]">
-            <label className="flex cursor-pointer items-start gap-3">
+          <div className="rounded-xl border border-slate-200 bg-slate-50 p-4 space-y-3.5 dark:border-slate-800 dark:bg-[#0E1117]">
+            <div className="flex items-start justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <GitBranch className="h-4 w-4 text-blue-600 dark:text-blue-400 shrink-0" />
+                <div>
+                  <h4 className="text-xs font-semibold text-slate-900 dark:text-white">
+                    Repositorio de la página (para bloqueo)
+                  </h4>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                    Agrega el enlace del repositorio para habilitar el bloqueo por falta de mantenimiento.
+                  </p>
+                </div>
+              </div>
+              {repoUrl.trim() && isSafeHttpUrl(repoUrl.trim()) ? (
+                <span className="text-[11px] font-medium text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                  Vinculado
+                </span>
+              ) : (
+                <span className="text-[11px] font-medium text-amber-600 dark:text-amber-400 whitespace-nowrap">
+                  Requerido para bloquear
+                </span>
+              )}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-700 dark:text-slate-300">
+                URL del repositorio (GitHub, GitLab o Bitbucket)
+              </label>
+              <input
+                type="url"
+                value={repoUrl}
+                onChange={(e) => {
+                  const val = e.target.value;
+                  setRepoUrl(val);
+                  if (val.trim() && isSafeHttpUrl(val.trim()) && !isOwner) {
+                    setIsOwner(true);
+                    setOwnerLabel('Luis Perez (Propietario)');
+                  }
+                }}
+                placeholder="https://github.com/luis-perez/mi-pagina"
+                className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3 py-2 font-mono text-xs text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#151922] dark:text-white"
+              />
+            </div>
+
+            {site && repoUrl.trim() && isSafeHttpUrl(repoUrl.trim()) && typeof window !== 'undefined' && (
+              <div className="rounded-lg border border-slate-200 bg-white p-3 dark:border-slate-800 dark:bg-[#151922]">
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-[11px] font-medium text-slate-700 dark:text-slate-300">
+                    Script para pegar en el &lt;head&gt; de este repositorio:
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const tag = `<script src="${window.location.origin}/api/public/guard/${site.slug}.js" defer></script>`;
+                      navigator.clipboard.writeText(tag).then(() => {
+                        setCopiedGuard(true);
+                        setTimeout(() => setCopiedGuard(false), 1800);
+                      });
+                    }}
+                    className="inline-flex items-center gap-1 text-[11px] font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400"
+                  >
+                    {copiedGuard ? <Check className="h-3 w-3" /> : <Copy className="h-3 w-3" />}
+                    {copiedGuard ? 'Copiado' : 'Copiar script'}
+                  </button>
+                </div>
+                <pre className="mt-1.5 overflow-x-auto font-mono text-[10px] text-slate-600 dark:text-slate-400">
+                  {`<script src="${window.location.origin}/api/public/guard/${site.slug}.js" defer></script>`}
+                </pre>
+              </div>
+            )}
+
+            <label className="flex cursor-pointer items-start gap-3 border-t border-slate-200 pt-3 dark:border-slate-800">
               <input
                 type="checkbox"
                 checked={isOwner}
@@ -481,7 +565,7 @@ export function SiteFormModal({
                   Soy dueño de esta página (habilita Apagar / Bloquear web)
                 </div>
                 <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-                  Solo los sitios marcados como propios permiten apagar o bloquear el acceso desde Lp Studio.
+                  Necesitas ser propietario y tener el repositorio vinculado para bloquear el acceso desde Lp Studio.
                 </p>
               </div>
             </label>
@@ -565,6 +649,7 @@ interface LockSiteModalProps {
     lockReason: string,
     lockMessage: string
   ) => Promise<string | null>;
+  onOpenEditSite?: (site: ManagedSite) => void;
 }
 
 export function LockSiteModal({
@@ -572,6 +657,7 @@ export function LockSiteModal({
   site,
   onClose,
   onConfirmLock,
+  onOpenEditSite,
 }: LockSiteModalProps) {
   const [lockReason, setLockReason] = useState(LOCK_REASONS[0]);
   const [lockMessage, setLockMessage] = useState('');
@@ -592,6 +678,7 @@ export function LockSiteModal({
   if (!open || !site) return null;
 
   const targetLocked = !site.isLocked;
+  const missingRepo = targetLocked && !site.repoUrl;
 
   async function handleSubmit(e: React.FormEvent) {
     e.preventDefault();
@@ -639,14 +726,71 @@ export function LockSiteModal({
         </div>
 
         {!site.isOwner ? (
-          <div className="mt-5 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
-            <div className="flex items-center gap-2 font-semibold">
-              <ShieldAlert className="h-4 w-4" />
-              Bloqueo restringido
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+              <div className="flex items-center gap-2 font-semibold">
+                <ShieldAlert className="h-4 w-4" />
+                Bloqueo restringido
+              </div>
+              <p className="mt-1">
+                No figuras como propietario de este sitio. Solo puedes apagar o bloquear las páginas de las cuales eres dueño.
+              </p>
             </div>
-            <p className="mt-1">
-              No figuras como propietario de este sitio. Solo puedes apagar o bloquear las páginas de las cuales eres dueño.
-            </p>
+            {onOpenEditSite && (
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={onClose}
+                  className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+                >
+                  Cerrar
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenEditSite(site);
+                  }}
+                  className="rounded-lg bg-slate-900 px-4 py-2 text-xs font-medium text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                >
+                  Ir a Editar
+                </button>
+              </div>
+            )}
+          </div>
+        ) : missingRepo ? (
+          <div className="mt-5 space-y-4">
+            <div className="rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs text-amber-800 dark:border-amber-900/50 dark:bg-amber-950/30 dark:text-amber-300">
+              <div className="flex items-center gap-2 font-semibold">
+                <GitBranch className="h-4 w-4" />
+                Repositorio requerido para bloquear
+              </div>
+              <p className="mt-1 leading-relaxed">
+                Antes de bloquear temporalmente esta página, agrega el enlace de su repositorio en la sección <strong>Editar página web</strong>.
+              </p>
+            </div>
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={onClose}
+                className="rounded-lg border border-slate-200 px-4 py-2 text-xs font-medium text-slate-700 hover:bg-slate-50 dark:border-slate-700 dark:text-slate-300"
+              >
+                Cancelar
+              </button>
+              {onOpenEditSite && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    onClose();
+                    onOpenEditSite(site);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg bg-slate-900 px-4 py-2 text-xs font-semibold text-white hover:bg-slate-800 dark:bg-white dark:text-slate-900"
+                >
+                  <GitBranch className="h-3.5 w-3.5" />
+                  Agregar repositorio en Editar
+                </button>
+              )}
+            </div>
           </div>
         ) : (
           <form onSubmit={handleSubmit} className="mt-5 space-y-4">
@@ -800,6 +944,26 @@ export function LockPreviewModal({ open, site, onClose }: LockPreviewModalProps)
         </div>
 
         <div className="space-y-4 border-t border-slate-200 px-6 py-5 dark:border-slate-800">
+          {site.repoUrl && isSafeHttpUrl(site.repoUrl) && (
+            <div className="flex items-center justify-between gap-3 rounded-lg border border-slate-200 bg-slate-50 px-3.5 py-2.5 text-xs dark:border-slate-800 dark:bg-[#0E1117]">
+              <div className="flex items-center gap-2 min-w-0">
+                <GitBranch className="h-3.5 w-3.5 text-blue-600 dark:text-blue-400 shrink-0" />
+                <span className="truncate font-mono text-slate-700 dark:text-slate-300">
+                  {displayRepoPath(site.repoUrl)}
+                </span>
+              </div>
+              <a
+                href={site.repoUrl}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="inline-flex items-center gap-1 font-medium text-blue-600 hover:text-blue-700 dark:text-blue-400 whitespace-nowrap shrink-0"
+              >
+                Abrir repo
+                <ExternalLink className="h-3 w-3" />
+              </a>
+            </div>
+          )}
+
           <div>
             <div className="flex items-center justify-between">
               <span className="text-xs font-semibold text-slate-900 dark:text-white">

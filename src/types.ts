@@ -40,6 +40,7 @@ export interface ManagedSite {
   publishedDate: string;
   nextBillingDate: string;
   logoUrl: string;
+  repoUrl: string;
   isOwner: boolean;
   ownerLabel: string;
   isLocked: boolean;
@@ -100,4 +101,20 @@ export interface DashboardPayload {
   monthlyPayments: MonthlyPaymentRecord[];
   settings: StudioSettings;
   auth: AuthState;
+}
+
+export interface DashboardAnalytics {
+  activeSites: ManagedSite[];
+  lockedSites: ManagedSite[];
+  monthlyRecurringUsd: number;
+  overdueSites: ManagedSite[];
+  upcomingSites: ManagedSite[];
+  thisWeekCount: number;
+  collectedThisMonthUsd: number;
+  totalSoldUsd: number;
+  totalCollectedSalesUsd: number;
+  pendingSales: SaleRecord[];
+  pendingSalesUsd: number;
+  avgTicketUsd: number;
+  totalSalesCount: number;
 }

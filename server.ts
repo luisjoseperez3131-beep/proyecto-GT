@@ -92,6 +92,7 @@ function createInitialData(): StoreData {
       publishedDate: dateDaysFromNow(-45),
       nextBillingDate: dateDaysFromNow(4),
       logoUrl: '',
+      repoUrl: '',
       isOwner: true,
       ownerLabel: 'Luis Perez (Propietario)',
       isLocked: false,
@@ -121,6 +122,7 @@ function createInitialData(): StoreData {
       publishedDate: dateDaysFromNow(-60),
       nextBillingDate: dateDaysFromNow(6),
       logoUrl: '',
+      repoUrl: '',
       isOwner: true,
       ownerLabel: 'Luis Perez (Propietario)',
       isLocked: false,
@@ -150,6 +152,7 @@ function createInitialData(): StoreData {
       publishedDate: dateDaysFromNow(-22),
       nextBillingDate: dateDaysFromNow(22),
       logoUrl: '',
+      repoUrl: '',
       isOwner: true,
       ownerLabel: 'Luis Perez (Propietario)',
       isLocked: false,
@@ -248,6 +251,7 @@ function normalizeSite(raw: Partial<ManagedSite>): ManagedSite {
     publishedDate: raw.publishedDate || (raw.createdAt ? raw.createdAt.slice(0, 10) : now.slice(0, 10)),
     nextBillingDate: raw.nextBillingDate || dateDaysFromNow(7),
     logoUrl: raw.logoUrl || '',
+    repoUrl: raw.repoUrl || '',
     isOwner: typeof raw.isOwner === 'boolean' ? raw.isOwner : true,
     ownerLabel: raw.ownerLabel || 'Luis Perez (Propietario)',
     isLocked: Boolean(raw.isLocked),
@@ -542,10 +546,28 @@ const VALID_METHODS: PaymentMethod[] = [
 ];
 
 const app = express();
+app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
+
+// Lightweight in-memory login rate limiter (15 attempts / 60s per IP)
+const loginAttempts = new Map<string, { count: number; resetAt: number }>();
+function checkLoginRateLimit(ip: string): boolean {
+  const now = Date.now();
+  const entry = loginAttempts.get(ip);
+  if (!entry || now > entry.resetAt) {
+    loginAttempts.set(ip, { count: 1, resetAt: now + 60_000 });
+    return true;
+  }
+  if (entry.count >= 15) {
+    return false;
+  }
+  entry.count += 1;
+  return true;
+}
 
 // Auth endpoints
 app.get('/api/auth/status', (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     ...buildAuthState(req),
     studioName: store.settings.studioName,
@@ -600,6 +622,14 @@ app.post('/api/auth/claim', (req: Request, res: Response) => {
 });
 
 app.post('/api/auth/login', (req: Request, res: Response) => {
+  const clientIp = req.ip || req.socket.remoteAddress || 'unknown';
+  if (!checkLoginRateLimit(clientIp)) {
+    res.status(429).json({
+      error: 'Demasiados intentos fallidos. Espera un minuto antes de volver a intentar.',
+    });
+    return;
+  }
+
   const body = req.body as { passcode?: unknown };
   const passcode = typeof body.passcode === 'string' ? body.passcode : '';
   if (!passcode) {
@@ -628,6 +658,7 @@ app.post('/api/auth/login', (req: Request, res: Response) => {
     return;
   }
 
+  loginAttempts.delete(clientIp);
   const token = signSessionToken(ownerName);
   res.json({
     token,
@@ -678,6 +709,7 @@ app.post('/api/auth/change-passcode', requireOwnerAuth, (req: Request, res: Resp
 
 // Dashboard read endpoint (Protected by entry passcode)
 app.get('/api/dashboard', requireOwnerAuth, (req: Request, res: Response) => {
+  res.setHeader('Cache-Control', 'no-store');
   res.json({
     sites: store.sites,
     sales: store.sales,
@@ -745,7 +777,24 @@ app.post('/api/sites', requireOwnerAuth, async (req: Request, res: Response) => 
     }
   }
 
-  const isOwner = typeof body.isOwner === 'boolean' ? body.isOwner : true;
+  const rawRepoUrl = typeof body.repoUrl === 'string' ? body.repoUrl.trim() : '';
+  let repoUrl = '';
+  if (rawRepoUrl) {
+    try {
+      const validRepo = await validateExternalHttpUrl(rawRepoUrl);
+      repoUrl = validRepo.toString().replace(/\/$/, '');
+    } catch (err) {
+      res.status(400).json({
+        error:
+          err instanceof Error
+            ? `Repositorio inválido: ${err.message}`
+            : 'La URL del repositorio no es válida.',
+      });
+      return;
+    }
+  }
+
+  const isOwner = typeof body.isOwner === 'boolean' ? body.isOwner : Boolean(repoUrl);
   const ownerLabel =
     typeof body.ownerLabel === 'string' && body.ownerLabel.trim()
       ? body.ownerLabel.trim().slice(0, 80)
@@ -786,6 +835,7 @@ app.post('/api/sites', requireOwnerAuth, async (req: Request, res: Response) => 
     publishedDate,
     nextBillingDate,
     logoUrl,
+    repoUrl,
     isOwner,
     ownerLabel,
     isLocked: false,
@@ -865,6 +915,29 @@ app.patch('/api/sites/:id', requireOwnerAuth, async (req: Request, res: Response
         site.logoUrl = validLogo.toString();
       } catch {
         // ignore invalid logo url
+      }
+    }
+  }
+  if (typeof body.repoUrl === 'string') {
+    const trimmedRepo = body.repoUrl.trim();
+    if (!trimmedRepo) {
+      site.repoUrl = '';
+      if (site.isLocked) {
+        site.isLocked = false;
+        site.lockedAt = null;
+      }
+    } else {
+      try {
+        const validRepo = await validateExternalHttpUrl(trimmedRepo);
+        site.repoUrl = validRepo.toString().replace(/\/$/, '');
+      } catch (err) {
+        res.status(400).json({
+          error:
+            err instanceof Error
+              ? `Repositorio inválido: ${err.message}`
+              : 'La URL del repositorio no es válida.',
+        });
+        return;
       }
     }
   }
@@ -948,6 +1021,14 @@ app.post('/api/sites/:id/toggle-lock', requireOwnerAuth, (req: Request, res: Res
   };
 
   const nextLocked = typeof body.locked === 'boolean' ? body.locked : !site.isLocked;
+  if (nextLocked && !site.repoUrl) {
+    res.status(400).json({
+      error:
+        'Debes agregar el repositorio de la página en Editar antes de poder bloquearla.',
+    });
+    return;
+  }
+
   site.isLocked = nextLocked;
   if (typeof body.lockReason === 'string' && body.lockReason.trim()) {
     site.lockReason = body.lockReason.trim().slice(0, 80);
@@ -965,21 +1046,9 @@ app.post('/api/sites/:id/toggle-lock', requireOwnerAuth, (req: Request, res: Res
   res.json(site);
 });
 
-// Real server-side HTTP health check with SSRF protection
-app.post('/api/sites/:id/health-check', requireOwnerAuth, async (req: Request, res: Response) => {
-  const site = store.sites.find((s) => s.id === req.params.id);
-  if (!site) {
-    res.status(404).json({ error: 'Página no encontrada.' });
-    return;
-  }
-
-  let validatedUrl: URL;
-  try {
-    validatedUrl = await validateExternalHttpUrl(site.url);
-  } catch (err) {
-    res.status(400).json({ error: err instanceof Error ? err.message : 'URL inválida.' });
-    return;
-  }
+// Shared SSRF-safe live HTTP health check helper
+async function performSiteHealthCheck(site: ManagedSite): Promise<ManagedSite> {
+  const validatedUrl = await validateExternalHttpUrl(site.url);
 
   const startedAt = Date.now();
   let statusCode: number | null = null;
@@ -1045,6 +1114,31 @@ app.post('/api/sites/:id/health-check', requireOwnerAuth, async (req: Request, r
 
   const healthyCount = site.healthHistory.filter((h) => h.status !== 'down').length;
   site.uptimePercent = Number(((healthyCount / site.healthHistory.length) * 100).toFixed(2));
+
+  return site;
+}
+
+// Parallel health check across all registered sites
+app.post('/api/sites/health-check-all', requireOwnerAuth, async (_req: Request, res: Response) => {
+  await Promise.allSettled(store.sites.map((site) => performSiteHealthCheck(site)));
+  saveStore(store);
+  res.json({ sites: store.sites });
+});
+
+// Real server-side HTTP health check with SSRF protection
+app.post('/api/sites/:id/health-check', requireOwnerAuth, async (req: Request, res: Response) => {
+  const site = store.sites.find((s) => s.id === req.params.id);
+  if (!site) {
+    res.status(404).json({ error: 'Página no encontrada.' });
+    return;
+  }
+
+  try {
+    await performSiteHealthCheck(site);
+  } catch (err) {
+    res.status(400).json({ error: err instanceof Error ? err.message : 'URL inválida.' });
+    return;
+  }
 
   saveStore(store);
   res.json(site);
@@ -1185,6 +1279,7 @@ app.delete('/api/sales/:id', requireOwnerAuth, (req: Request, res: Response) => 
 // Public read-only status endpoint so external owned websites can enforce lock state
 app.get('/api/public/status/:slug', (req: Request, res: Response) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
+  res.setHeader('Cache-Control', 'no-store');
   const site = store.sites.find((s) => s.slug === req.params.slug);
   if (!site) {
     res.status(404).json({ error: 'Sitio no encontrado' });
@@ -1205,6 +1300,7 @@ app.get('/api/public/status/:slug', (req: Request, res: Response) => {
 app.get('/api/public/guard/:slug.js', (req: Request, res: Response) => {
   res.setHeader('Access-Control-Allow-Origin', '*');
   res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=300');
   const slug = String(req.params.slug || '').replace(/[^a-zA-Z0-9_-]/g, '');
   const hostOrigin = `${req.protocol}://${req.get('host')}`;
 
@@ -1248,8 +1344,25 @@ async function startServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
+    app.use(
+      '/assets',
+      express.static(path.join(distDir, 'assets'), {
+        maxAge: '1y',
+        immutable: true,
+      })
+    );
+    app.use(
+      express.static(distDir, {
+        maxAge: '1h',
+        setHeaders: (res, filePath) => {
+          if (filePath.endsWith('.html')) {
+            res.setHeader('Cache-Control', 'no-cache');
+          }
+        },
+      })
+    );
     app.get('*', (_req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-cache');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }
