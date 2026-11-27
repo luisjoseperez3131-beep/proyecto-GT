@@ -1,0 +1,6 @@
+{
+  "name": "Lp",
+  "description": "Plataforma centralizada para administrar páginas web, controlar ventas, monitorear funcionamiento y bloquear sitios propios.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
