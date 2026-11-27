@@ -117,6 +117,7 @@ export default function App() {
   });
   const [authToken, setAuthToken] = useState<string | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
+  const [authBootError, setAuthBootError] = useState('');
   const [showIntro, setShowIntro] = useState(true);
 
   const handleIntroComplete = useCallback(() => {
@@ -182,37 +183,41 @@ export default function App() {
 
   const checkAuthStatus = useCallback(async () => {
     setAuthChecking(true);
-    try {
-      const headers: Record<string, string> = {};
-      if (authToken) {
-        headers.Authorization = `Bearer ${authToken}`;
+    setAuthBootError('');
+    for (let attempt = 0; attempt < 2; attempt += 1) {
+      try {
+        const res = await fetch('/api/auth/status', { cache: 'no-store' });
+        if (res.ok) {
+          const data = (await res.json()) as AuthState & {
+            studioName?: string;
+            ownerFullName?: string;
+            tagline?: string;
+          };
+          setAuth({
+            isAuthenticated: data.isAuthenticated,
+            needsInitialClaim: data.needsInitialClaim,
+            usesEnvPasscode: data.usesEnvPasscode,
+            ownerName: data.ownerName,
+          });
+          setSettings((prev) => ({
+            ...prev,
+            studioName: data.studioName || prev.studioName,
+            ownerFullName: data.ownerFullName || prev.ownerFullName,
+            tagline: data.tagline || prev.tagline,
+          }));
+          setAuthChecking(false);
+          return;
+        }
+      } catch {
+        // retry once on cold start
       }
-      const res = await fetch('/api/auth/status', { headers });
-      if (res.ok) {
-        const data = (await res.json()) as AuthState & {
-          studioName?: string;
-          ownerFullName?: string;
-          tagline?: string;
-        };
-        setAuth({
-          isAuthenticated: data.isAuthenticated,
-          needsInitialClaim: data.needsInitialClaim,
-          usesEnvPasscode: data.usesEnvPasscode,
-          ownerName: data.ownerName,
-        });
-        setSettings((prev) => ({
-          ...prev,
-          studioName: data.studioName || prev.studioName,
-          ownerFullName: data.ownerFullName || prev.ownerFullName,
-          tagline: data.tagline || prev.tagline,
-        }));
+      if (attempt === 0) {
+        await new Promise((r) => setTimeout(r, 450));
       }
-    } catch {
-      // ignore transient boot error
-    } finally {
-      setAuthChecking(false);
     }
-  }, [authToken]);
+    setAuthBootError('No se pudo verificar el estado de acceso. Reintenta en unos segundos.');
+    setAuthChecking(false);
+  }, []);
 
   const fetchDashboard = useCallback(async () => {
     if (!authToken) return;
@@ -246,18 +251,23 @@ export default function App() {
   }, [authToken]);
 
   useEffect(() => {
-    checkAuthStatus();
+    void checkAuthStatus();
   }, [checkAuthStatus]);
 
   useEffect(() => {
     if (authToken) {
-      fetchDashboard();
+      void fetchDashboard();
     }
   }, [authToken, fetchDashboard]);
 
   async function handleGateSubmit(e: React.FormEvent) {
     e.preventDefault();
     setGateError('');
+
+    if (authBootError) {
+      await checkAuthStatus();
+      return;
+    }
 
     if (auth.needsInitialClaim) {
       if (gatePasscode.length < 6) {
@@ -268,6 +278,9 @@ export default function App() {
         setGateError('Las claves no coinciden.');
         return;
       }
+    } else if (!gatePasscode) {
+      setGateError('Ingresa tu clave de ingreso.');
+      return;
     }
 
     setGateSubmitting(true);
@@ -281,8 +294,18 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(payload),
       });
-      const data = await res.json();
-      if (!res.ok) {
+      const rawText = await res.text();
+      let data: { error?: string; token?: string; auth?: AuthState } = {};
+      try {
+        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
+      } catch {
+        setGateError(`Respuesta inesperada del servidor (HTTP ${res.status}).`);
+        return;
+      }
+      if (!res.ok || !data.token || !data.auth) {
+        if (res.status === 409) {
+          await checkAuthStatus();
+        }
         setGateError(data.error || 'Clave incorrecta.');
         return;
       }
@@ -833,11 +856,9 @@ export default function App() {
                   <input
                     type={gateShowPass ? 'text' : 'password'}
                     required
-                    minLength={auth.needsInitialClaim ? 6 : 1}
                     value={gatePasscode}
                     onChange={(e) => setGatePasscode(e.target.value)}
                     placeholder="••••••••"
-                    autoFocus
                     className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-3.5 pr-10 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0E1117] dark:text-white"
                   />
                   <button
@@ -859,7 +880,6 @@ export default function App() {
                   <input
                     type={gateShowPass ? 'text' : 'password'}
                     required
-                    minLength={6}
                     value={gateConfirm}
                     onChange={(e) => setGateConfirm(e.target.value)}
                     placeholder="••••••••"
@@ -868,9 +888,9 @@ export default function App() {
                 </div>
               )}
 
-              {gateError && (
+              {(gateError || authBootError) && (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
-                  {gateError}
+                  {gateError || authBootError}
                 </div>
               )}
 
@@ -882,9 +902,11 @@ export default function App() {
                 <KeyRound className="h-3.5 w-3.5" />
                 {gateSubmitting
                   ? 'Verificando...'
-                  : auth.needsInitialClaim
-                    ? 'Guardar clave y entrar'
-                    : 'Entrar al panel'}
+                  : authBootError
+                    ? 'Reintentar conexión'
+                    : auth.needsInitialClaim
+                      ? 'Guardar clave y entrar'
+                      : 'Entrar al panel'}
               </button>
             </form>
           </div>

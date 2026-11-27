@@ -2,6 +2,7 @@ import crypto from 'node:crypto';
 import dns from 'node:dns/promises';
 import fs from 'node:fs';
 import net from 'node:net';
+import os from 'node:os';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import dotenv from 'dotenv';
@@ -24,15 +25,28 @@ dotenv.config();
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
-const DATA_DIR = path.resolve(__dirname, 'data');
-const DATA_FILE = path.resolve(DATA_DIR, 'lp-store.json');
-const PORT = 3000;
+const BUNDLED_DATA_DIR = path.resolve(__dirname, 'data');
+const BUNDLED_DATA_FILE = path.resolve(BUNDLED_DATA_DIR, 'lp-store.json');
+const FALLBACK_DATA_DIR = path.join(os.tmpdir(), 'lp-studio-data');
+const PORT = Number(process.env.PORT) || 3000;
 const IS_PROD = process.env.NODE_ENV === 'production';
 
-const RUNTIME_SESSION_SECRET =
-  process.env.LP_SESSION_SECRET && process.env.LP_SESSION_SECRET.length >= 16
-    ? process.env.LP_SESSION_SECRET
-    : crypto.randomBytes(32).toString('hex');
+function isDirWritable(dir: string): boolean {
+  try {
+    if (!fs.existsSync(dir)) {
+      fs.mkdirSync(dir, { recursive: true });
+    }
+    const probe = path.join(dir, `.write-test-${process.pid}`);
+    fs.writeFileSync(probe, 'ok', 'utf8');
+    fs.unlinkSync(probe);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+let activeDataDir = isDirWritable(BUNDLED_DATA_DIR) ? BUNDLED_DATA_DIR : FALLBACK_DATA_DIR;
+let activeDataFile = path.resolve(activeDataDir, 'lp-store.json');
 
 interface OwnerCredential {
   ownerName: string;
@@ -42,6 +56,7 @@ interface OwnerCredential {
 }
 
 interface StoreData {
+  sessionSecret?: string;
   ownerCredential: OwnerCredential | null;
   settings: StudioSettings;
   sites: ManagedSite[];
@@ -294,56 +309,89 @@ function normalizeSale(raw: Partial<SaleRecord>): SaleRecord {
   };
 }
 
-function loadStore(): StoreData {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
-  }
-  if (!fs.existsSync(DATA_FILE)) {
-    const initial = createInitialData();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
-  }
+function readRawStoreFile(filePath: string): Partial<StoreData> | null {
   try {
-    const raw = fs.readFileSync(DATA_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as Partial<StoreData>;
-    const defaults = createInitialData();
-    return {
-      ownerCredential: parsed.ownerCredential ?? null,
-      settings: parsed.settings
-        ? {
-            ownerFirstName: parsed.settings.ownerFirstName || 'Luis',
-            ownerFullName: parsed.settings.ownerFullName || 'Luis Perez',
-            studioName: parsed.settings.studioName || 'Lp Studio',
-            tagline:
-              !parsed.settings.tagline ||
-              parsed.settings.tagline === 'La grandeza nace de pequeños comienzos'
-                ? 'Sic Parvis Magna'
-                : parsed.settings.tagline,
-          }
-        : defaults.settings,
-      sites: Array.isArray(parsed.sites) ? parsed.sites.map(normalizeSite) : defaults.sites,
-      sales: Array.isArray(parsed.sales) ? parsed.sales.map(normalizeSale) : defaults.sales,
-      monthlyPayments: Array.isArray(parsed.monthlyPayments)
-        ? parsed.monthlyPayments
-        : defaults.monthlyPayments,
-    };
+    if (!fs.existsSync(filePath)) return null;
+    const raw = fs.readFileSync(filePath, 'utf8');
+    return JSON.parse(raw) as Partial<StoreData>;
   } catch {
-    const initial = createInitialData();
-    fs.writeFileSync(DATA_FILE, JSON.stringify(initial, null, 2), 'utf8');
-    return initial;
+    return null;
   }
 }
 
 function saveStore(data: StoreData): void {
-  if (!fs.existsSync(DATA_DIR)) {
-    fs.mkdirSync(DATA_DIR, { recursive: true });
+  try {
+    if (!fs.existsSync(activeDataDir)) {
+      fs.mkdirSync(activeDataDir, { recursive: true });
+    }
+    const tmpFile = `${activeDataFile}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, activeDataFile);
+  } catch {
+    // Fallback to OS temp directory if bundled data directory is read-only
+    activeDataDir = FALLBACK_DATA_DIR;
+    activeDataFile = path.resolve(activeDataDir, 'lp-store.json');
+    if (!fs.existsSync(activeDataDir)) {
+      fs.mkdirSync(activeDataDir, { recursive: true });
+    }
+    const tmpFile = `${activeDataFile}.tmp`;
+    fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
+    fs.renameSync(tmpFile, activeDataFile);
   }
-  const tmpFile = `${DATA_FILE}.tmp`;
-  fs.writeFileSync(tmpFile, JSON.stringify(data, null, 2), 'utf8');
-  fs.renameSync(tmpFile, DATA_FILE);
+}
+
+function loadStore(): StoreData {
+  const defaults = createInitialData();
+  const parsed =
+    readRawStoreFile(activeDataFile) ??
+    (activeDataFile !== BUNDLED_DATA_FILE ? readRawStoreFile(BUNDLED_DATA_FILE) : null);
+
+  if (!parsed) {
+    const initial: StoreData = {
+      ...defaults,
+      sessionSecret: crypto.randomBytes(32).toString('hex'),
+    };
+    saveStore(initial);
+    return initial;
+  }
+
+  const hydrated: StoreData = {
+    sessionSecret:
+      typeof parsed.sessionSecret === 'string' && parsed.sessionSecret.length >= 32
+        ? parsed.sessionSecret
+        : crypto.randomBytes(32).toString('hex'),
+    ownerCredential: parsed.ownerCredential ?? null,
+    settings: parsed.settings
+      ? {
+          ownerFirstName: parsed.settings.ownerFirstName || 'Luis',
+          ownerFullName: parsed.settings.ownerFullName || 'Luis Perez',
+          studioName: parsed.settings.studioName || 'Lp Studio',
+          tagline:
+            !parsed.settings.tagline ||
+            parsed.settings.tagline === 'La grandeza nace de pequeños comienzos'
+              ? 'Sic Parvis Magna'
+              : parsed.settings.tagline,
+        }
+      : defaults.settings,
+    sites: Array.isArray(parsed.sites) ? parsed.sites.map(normalizeSite) : defaults.sites,
+    sales: Array.isArray(parsed.sales) ? parsed.sales.map(normalizeSale) : defaults.sales,
+    monthlyPayments: Array.isArray(parsed.monthlyPayments)
+      ? parsed.monthlyPayments
+      : defaults.monthlyPayments,
+  };
+
+  if (!parsed.sessionSecret || !fs.existsSync(activeDataFile)) {
+    saveStore(hydrated);
+  }
+  return hydrated;
 }
 
 let store = loadStore();
+
+const RUNTIME_SESSION_SECRET =
+  process.env.LP_SESSION_SECRET && process.env.LP_SESSION_SECRET.length >= 16
+    ? process.env.LP_SESSION_SECRET
+    : store.sessionSecret || crypto.randomBytes(32).toString('hex');
 
 // Auth helpers
 function getEnvPasscode(): string {
@@ -546,6 +594,7 @@ const VALID_METHODS: PaymentMethod[] = [
 ];
 
 const app = express();
+app.set('trust proxy', 1);
 app.disable('x-powered-by');
 app.use(express.json({ limit: '1mb' }));
 
@@ -1332,6 +1381,15 @@ app.get('/api/public/guard/:slug.js', (req: Request, res: Response) => {
 })();`;
 
   res.send(script);
+});
+
+// Ensure API errors always return JSON rather than HTML
+app.use('/api', (err: unknown, _req: Request, res: Response, _next: NextFunction) => {
+  const message =
+    err instanceof Error && err.message
+      ? 'Solicitud inválida o error interno del servidor.'
+      : 'Error interno del servidor.';
+  res.status(500).json({ error: message });
 });
 
 async function startServer() {
