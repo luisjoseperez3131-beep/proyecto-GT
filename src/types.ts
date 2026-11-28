@@ -118,3 +118,22 @@ export interface DashboardAnalytics {
   avgTicketUsd: number;
   totalSalesCount: number;
 }
+
+export type MasterSiteStatus = 'activo' | 'apagado';
+
+export interface MasterControlledSite {
+  id: string;
+  businessName: string;
+  url: string;
+  status: MasterSiteStatus;
+  lockMessage: string;
+  updatedAt: string;
+}
+
+export interface MasterClientsDocument {
+  version: number;
+  updatedAt: string;
+  defaultLockMessage: string;
+  clientes: MasterControlledSite[];
+}
+

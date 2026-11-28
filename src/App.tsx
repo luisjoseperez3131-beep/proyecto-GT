@@ -58,11 +58,16 @@ const loadSitesTab = () =>
   import('./components/SitesTab.tsx').then((m) => ({ default: m.SitesTab }));
 const loadSalesTab = () =>
   import('./components/SalesTab.tsx').then((m) => ({ default: m.SalesTab }));
+const loadMasterControlTab = () =>
+  import('./components/MasterControlTab.tsx').then((m) => ({
+    default: m.MasterControlTab,
+  }));
 const loadSiteModals = () => import('./components/SiteModals.tsx');
 
 const ResumenTab = lazy(loadResumenTab);
 const SitesTab = lazy(loadSitesTab);
 const SalesTab = lazy(loadSalesTab);
+const MasterControlTab = lazy(loadMasterControlTab);
 
 const OwnerAuthModal = lazy(() =>
   loadSiteModals().then((m) => ({ default: m.OwnerAuthModal }))
@@ -83,13 +88,14 @@ const SaleFormModal = lazy(() =>
   loadSiteModals().then((m) => ({ default: m.SaleFormModal }))
 );
 
-type NavTab = 'principal' | 'resumen' | 'paginas' | 'ventas';
+type NavTab = 'principal' | 'resumen' | 'paginas' | 'ventas' | 'maestro';
 
 const NAV_TABS: { id: NavTab; label: string }[] = [
   { id: 'principal', label: 'Principal' },
   { id: 'resumen', label: 'Resumen' },
   { id: 'paginas', label: 'Mis páginas' },
   { id: 'ventas', label: 'Ventas' },
+  { id: 'maestro', label: 'Control Maestro' },
 ];
 
 function TabSkeleton() {
@@ -669,6 +675,7 @@ export default function App() {
     if (tab === 'resumen') void loadResumenTab();
     else if (tab === 'paginas') void loadSitesTab();
     else if (tab === 'ventas') void loadSalesTab();
+    else if (tab === 'maestro') void loadMasterControlTab();
   }, []);
 
   const anyModalOpen =
@@ -1088,6 +1095,10 @@ export default function App() {
                   onNewSale={handleOpenNewSale}
                   onEditSale={handleOpenEditSale}
                 />
+              )}
+
+              {activeTab === 'maestro' && (
+                <MasterControlTab onFeedback={showFeedback} />
               )}
             </Suspense>
           )}
