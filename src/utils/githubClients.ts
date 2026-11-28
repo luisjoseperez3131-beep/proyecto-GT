@@ -29,7 +29,7 @@ export function getGitHubConfig(): GitHubEnvConfig {
 
   return {
     owner: envOwner || fallbackOwner,
-    repo: envRepo || 'proyecto-gtx',
+    repo: envRepo || 'proyecto-GT',
     branch: envBranch || 'main',
     ownerFromEnv: Boolean(envOwner),
     repoFromEnv: Boolean(envRepo),
@@ -209,7 +209,7 @@ function githubHeaders(pat: string): Record<string, string> {
 
 function validateGitHubReady(pat: string, config: GitHubEnvConfig): void {
   if (!pat) {
-    throw new Error('Pega tu llave de GitHub (github_pat_...) para conectar con el repositorio.');
+    throw new Error('Pega tu token de GitHub (github_pat_...) en "Configurar Llave de GitHub".');
   }
   if (!config.owner) {
     throw new Error(
@@ -221,22 +221,34 @@ function validateGitHubReady(pat: string, config: GitHubEnvConfig): void {
   }
 }
 
-async function readGitHubErrorMessage(res: Response, fallback: string): Promise<string> {
-  try {
-    const body = (await res.json()) as { message?: string };
-    if (res.status === 401) {
-      return 'La llave de GitHub (PAT) es inválida o expiró. Verifica tu token.';
+async function readGitHubTechnicalError(res: Response, operation: string): Promise<string> {
+  const raw = await res.text().catch(() => '');
+  let detail = raw.trim();
+  if (raw) {
+    try {
+      const parsed = JSON.parse(raw) as {
+        message?: string;
+        errors?: unknown;
+        documentation_url?: string;
+      };
+      const parts: string[] = [];
+      if (parsed.message) {
+        parts.push(parsed.message);
+      }
+      if (parsed.errors !== undefined) {
+        parts.push(JSON.stringify(parsed.errors));
+      }
+      if (parsed.documentation_url) {
+        parts.push(`(${parsed.documentation_url})`);
+      }
+      if (parts.length > 0) {
+        detail = parts.join(' — ');
+      }
+    } catch {
+      // keep raw response text
     }
-    if (res.status === 403) {
-      return 'Sin permisos suficientes en el repositorio. Asegúrate de dar permiso Contents: Read & Write al token.';
-    }
-    if (res.status === 404) {
-      return 'No se encontró el repositorio o la rama indicada en GitHub.';
-    }
-    return body.message ? `${fallback}: ${body.message}` : fallback;
-  } catch {
-    return fallback;
   }
+  return `GitHub ${operation} · HTTP ${res.status}${res.statusText ? ` ${res.statusText}` : ''}: ${detail || 'Sin mensaje en respuesta'}`;
 }
 
 export interface GitHubClientsLoadResult {
@@ -245,61 +257,28 @@ export interface GitHubClientsLoadResult {
   createdAutomatically: boolean;
 }
 
-async function getRemoteFileSha(
+async function fetchExistingFileInfo(
   pat: string,
   config: GitHubEnvConfig
-): Promise<string | null> {
+): Promise<{ exists: boolean; sha: string | null; rawText: string }> {
   const url = `${buildContentsEndpoint(config)}?ref=${encodeURIComponent(config.branch)}`;
   const res = await fetch(url, {
-    headers: githubHeaders(pat),
-    cache: 'no-store',
-  });
-  if (res.status === 404) {
-    return null;
-  }
-  if (!res.ok) {
-    throw new Error(await readGitHubErrorMessage(res, 'No se pudo consultar clientes.json'));
-  }
-  const data = (await res.json()) as { sha?: string };
-  return data.sha || null;
-}
-
-export async function loadOrInitClientsFromGitHub(
-  pat: string,
-  config: GitHubEnvConfig
-): Promise<GitHubClientsLoadResult> {
-  validateGitHubReady(pat, config);
-
-  const url = `${buildContentsEndpoint(config)}?ref=${encodeURIComponent(config.branch)}`;
-  const res = await fetch(url, {
+    method: 'GET',
     headers: githubHeaders(pat),
     cache: 'no-store',
   });
 
   if (res.status === 404) {
-    const initialDoc = createEmptyClientsDocument();
-    const saved = await saveClientsToGitHub(
-      pat,
-      config,
-      initialDoc,
-      null,
-      'chore: crear clientes.json inicial desde Lp Studio'
-    );
-    return {
-      document: saved.document,
-      sha: saved.sha,
-      createdAutomatically: true,
-    };
+    return { exists: false, sha: null, rawText: '' };
   }
 
   if (!res.ok) {
-    throw new Error(await readGitHubErrorMessage(res, 'No se pudo leer clientes.json en GitHub'));
+    throw new Error(await readGitHubTechnicalError(res, 'GET contents/clientes.json'));
   }
 
   const data = (await res.json()) as {
     sha?: string;
     content?: string;
-    encoding?: string;
     download_url?: string;
   };
 
@@ -314,8 +293,37 @@ export async function loadOrInitClientsFromGitHub(
   }
 
   return {
-    document: parseClientsDocument(rawText),
+    exists: true,
     sha: data.sha || null,
+    rawText,
+  };
+}
+
+export async function loadOrInitClientsFromGitHub(
+  pat: string,
+  config: GitHubEnvConfig
+): Promise<GitHubClientsLoadResult> {
+  validateGitHubReady(pat, config);
+
+  const info = await fetchExistingFileInfo(pat, config);
+  if (!info.exists) {
+    const initialDoc = createEmptyClientsDocument();
+    const saved = await saveClientsToGitHub(
+      pat,
+      config,
+      initialDoc,
+      'chore: crear clientes.json inicial desde panel privado'
+    );
+    return {
+      document: saved.document,
+      sha: saved.sha,
+      createdAutomatically: true,
+    };
+  }
+
+  return {
+    document: parseClientsDocument(info.rawText),
+    sha: info.sha,
     createdAutomatically: false,
   };
 }
@@ -324,10 +332,12 @@ export async function saveClientsToGitHub(
   pat: string,
   config: GitHubEnvConfig,
   document: MasterClientsDocument,
-  currentSha: string | null,
   commitMessage?: string
 ): Promise<{ document: MasterClientsDocument; sha: string }> {
   validateGitHubReady(pat, config);
+
+  // Always run GET first to check if clientes.json exists and obtain its latest sha
+  const existing = await fetchExistingFileInfo(pat, config);
 
   const nextDoc: MasterClientsDocument = {
     version: document.version || 1,
@@ -340,41 +350,31 @@ export async function saveClientsToGitHub(
   const encodedContent = encodeUtf8Base64(serialized);
   const endpoint = buildContentsEndpoint(config);
 
-  const executePut = async (shaToUse: string | null) => {
-    const payload: Record<string, string> = {
-      message: commitMessage || `chore: actualizar clientes.json (${nextDoc.clientes.length} páginas)`,
-      content: encodedContent,
-      branch: config.branch,
-    };
-    if (shaToUse) {
-      payload.sha = shaToUse;
-    }
-    return fetch(endpoint, {
-      method: 'PUT',
-      headers: {
-        ...githubHeaders(pat),
-        'Content-Type': 'application/json',
-      },
-      body: JSON.stringify(payload),
-    });
+  const payload: Record<string, string> = {
+    message: commitMessage || `chore: actualizar clientes.json (${nextDoc.clientes.length} páginas)`,
+    content: encodedContent,
+    branch: config.branch,
   };
-
-  let res = await executePut(currentSha);
-
-  // Retry once on 409 SHA conflict by fetching the latest SHA first
-  if (res.status === 409 || res.status === 422) {
-    const freshSha = await getRemoteFileSha(pat, config);
-    res = await executePut(freshSha);
+  if (existing.exists && existing.sha) {
+    payload.sha = existing.sha;
   }
 
+  const res = await fetch(endpoint, {
+    method: 'PUT',
+    headers: {
+      ...githubHeaders(pat),
+      'Content-Type': 'application/json',
+    },
+    body: JSON.stringify(payload),
+  });
+
   if (!res.ok) {
-    throw new Error(await readGitHubErrorMessage(res, 'No se pudo guardar clientes.json en GitHub'));
+    throw new Error(await readGitHubTechnicalError(res, 'PUT contents/clientes.json'));
   }
 
   const data = (await res.json()) as { content?: { sha?: string } };
-  const nextSha = data.content?.sha || currentSha || '';
   return {
     document: nextDoc,
-    sha: nextSha,
+    sha: data.content?.sha || existing.sha || '',
   };
 }

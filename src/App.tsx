@@ -88,14 +88,13 @@ const SaleFormModal = lazy(() =>
   loadSiteModals().then((m) => ({ default: m.SaleFormModal }))
 );
 
-type NavTab = 'principal' | 'resumen' | 'paginas' | 'ventas' | 'maestro';
+type NavTab = 'principal' | 'resumen' | 'paginas' | 'ventas';
 
 const NAV_TABS: { id: NavTab; label: string }[] = [
   { id: 'principal', label: 'Principal' },
   { id: 'resumen', label: 'Resumen' },
   { id: 'paginas', label: 'Mis páginas' },
   { id: 'ventas', label: 'Ventas' },
-  { id: 'maestro', label: 'Control Maestro' },
 ];
 
 function TabSkeleton() {
@@ -673,9 +672,10 @@ export default function App() {
 
   const preloadTabChunk = useCallback((tab: NavTab) => {
     if (tab === 'resumen') void loadResumenTab();
-    else if (tab === 'paginas') void loadSitesTab();
-    else if (tab === 'ventas') void loadSalesTab();
-    else if (tab === 'maestro') void loadMasterControlTab();
+    else if (tab === 'paginas') {
+      void loadSitesTab();
+      void loadMasterControlTab();
+    } else if (tab === 'ventas') void loadSalesTab();
   }, []);
 
   const anyModalOpen =
@@ -1038,10 +1038,6 @@ export default function App() {
             </div>
           ) : (
             <Suspense fallback={<TabSkeleton />}>
-              {(activeTab === 'principal' || activeTab === 'maestro') && (
-                <MasterControlTab onFeedback={showFeedback} />
-              )}
-
               {activeTab === 'principal' && (
                 <PrincipalTab
                   settings={settings}
@@ -1065,25 +1061,28 @@ export default function App() {
               )}
 
               {activeTab === 'paginas' && (
-                <SitesTab
-                  totalSitesCount={sites.length}
-                  filteredSites={filteredSites}
-                  siteSearch={siteSearch}
-                  siteFilter={siteFilter}
-                  privacyMode={privacyMode}
-                  checkingSiteIds={checkingSiteIds}
-                  checkingAll={checkingAll}
-                  payingSiteIds={payingSiteIds}
-                  onSearchChange={setSiteSearch}
-                  onFilterChange={setSiteFilter}
-                  onNewSite={handleOpenNewSite}
-                  onCheckAllHealth={handleCheckAllHealth}
-                  onCheckHealth={handleCheckSiteHealth}
-                  onPreviewLock={setPreviewModalSite}
-                  onPayMonthly={handlePayMonthly}
-                  onOpenLockModal={handleOpenLockModal}
-                  onEditSite={handleOpenEditSite}
-                />
+                <div className="space-y-6">
+                  <MasterControlTab onFeedback={showFeedback} />
+                  <SitesTab
+                    totalSitesCount={sites.length}
+                    filteredSites={filteredSites}
+                    siteSearch={siteSearch}
+                    siteFilter={siteFilter}
+                    privacyMode={privacyMode}
+                    checkingSiteIds={checkingSiteIds}
+                    checkingAll={checkingAll}
+                    payingSiteIds={payingSiteIds}
+                    onSearchChange={setSiteSearch}
+                    onFilterChange={setSiteFilter}
+                    onNewSite={handleOpenNewSite}
+                    onCheckAllHealth={handleCheckAllHealth}
+                    onCheckHealth={handleCheckSiteHealth}
+                    onPreviewLock={setPreviewModalSite}
+                    onPayMonthly={handlePayMonthly}
+                    onOpenLockModal={handleOpenLockModal}
+                    onEditSite={handleOpenEditSite}
+                  />
+                </div>
               )}
 
               {activeTab === 'ventas' && (

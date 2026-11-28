@@ -43,7 +43,6 @@ export const MasterControlTab = memo(function MasterControlTab({
     defaultLockMessage: DEFAULT_MASTER_LOCK_MESSAGE,
     clientes: [],
   });
-  const [fileSha, setFileSha] = useState<string | null>(null);
   const [loadingRemote, setLoadingRemote] = useState(false);
   const [savingRemote, setSavingRemote] = useState(false);
   const [syncError, setSyncError] = useState('');
@@ -75,14 +74,15 @@ export const MasterControlTab = memo(function MasterControlTab({
         const result = await loadOrInitClientsFromGitHub(activePat, activeConfig);
         setDoc(result.document);
         setLockMessage(result.document.defaultLockMessage || DEFAULT_MASTER_LOCK_MESSAGE);
-        setFileSha(result.sha);
         setLastSyncedAt(new Date().toISOString());
         if (result.createdAutomatically) {
-          onFeedback('success', 'Se creó clientes.json automáticamente en proyecto-gtx.');
+          onFeedback(
+            'success',
+            `Se creó clientes.json automáticamente en ${activeConfig.owner}/${activeConfig.repo}.`
+          );
         }
       } catch (err) {
-        const msg =
-          err instanceof Error ? err.message : 'No se pudo conectar con GitHub.';
+        const msg = err instanceof Error ? err.message : String(err);
         setSyncError(msg);
       } finally {
         setLoadingRemote(false);
@@ -116,21 +116,13 @@ export const MasterControlTab = memo(function MasterControlTab({
     setSavingRemote(true);
     setSyncError('');
     try {
-      const saved = await saveClientsToGitHub(
-        savedPat,
-        config,
-        nextDoc,
-        fileSha,
-        commitMessage
-      );
+      const saved = await saveClientsToGitHub(savedPat, config, nextDoc, commitMessage);
       setDoc(saved.document);
-      setFileSha(saved.sha);
       setLastSyncedAt(new Date().toISOString());
       onFeedback('success', successNotice);
       return true;
     } catch (err) {
-      const msg =
-        err instanceof Error ? err.message : 'Error al guardar clientes.json en GitHub.';
+      const msg = err instanceof Error ? err.message : String(err);
       setSyncError(msg);
       onFeedback('error', msg);
       return false;
@@ -165,7 +157,6 @@ export const MasterControlTab = memo(function MasterControlTab({
     clearStoredGitHubPat();
     setSavedPat('');
     setPatInput('');
-    setFileSha(null);
     setLastSyncedAt(null);
     setSyncError('');
     onFeedback('success', 'Llave eliminada de localStorage.');
@@ -305,7 +296,7 @@ export const MasterControlTab = memo(function MasterControlTab({
 
   return (
     <div className="space-y-5">
-      {/* 1. Always-visible top box: Configurar Llave de GitHub */}
+      {/* 1. Top box inside private admin panel: Configurar Llave de GitHub */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800/80 dark:bg-[#131720]">
         <div className="flex flex-wrap items-start justify-between gap-3">
           <div className="flex items-start gap-3">
@@ -413,7 +404,10 @@ export const MasterControlTab = memo(function MasterControlTab({
       </section>
 
       {syncError && (
-        <div className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 text-xs text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300">
+        <div
+          role="alert"
+          className="rounded-xl border border-red-200 bg-red-50 px-4 py-3 font-mono text-xs break-words text-red-700 dark:border-red-900/50 dark:bg-red-950/40 dark:text-red-300"
+        >
           {syncError}
         </div>
       )}
@@ -572,7 +566,7 @@ export const MasterControlTab = memo(function MasterControlTab({
           )}
         </form>
 
-        {/* Controlled Pages List inside Control de Clientes */}
+        {/* Controlled Pages List */}
         <div className="mt-6 border-t border-slate-100 pt-5 dark:border-slate-800/70">
           <div className="flex flex-col justify-between gap-3 sm:flex-row sm:items-center">
             <h3 className="text-sm font-semibold text-slate-900 dark:text-white">
@@ -601,7 +595,7 @@ export const MasterControlTab = memo(function MasterControlTab({
               <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
                 {savedPat
                   ? 'Agrega una página arriba para guardarla automáticamente en GitHub.'
-                  : 'Pega tu token arriba en "Configurar Llave de GitHub" para conectar con proyecto-gtx.'}
+                  : `Pega tu token arriba en "Configurar Llave de GitHub" para conectar con ${config.repo}.`}
               </p>
             </div>
           ) : (
@@ -669,7 +663,9 @@ export const MasterControlTab = memo(function MasterControlTab({
                             type="button"
                             onClick={() => {
                               setEditingMessageId(site.id);
-                              setEditingMessageText(site.lockMessage || DEFAULT_MASTER_LOCK_MESSAGE);
+                              setEditingMessageText(
+                                site.lockMessage || DEFAULT_MASTER_LOCK_MESSAGE
+                              );
                             }}
                             className="text-blue-600 hover:underline dark:text-blue-400 shrink-0"
                           >
