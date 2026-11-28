@@ -27,7 +27,6 @@ import { PrincipalTab } from './components/PrincipalTab.tsx';
 import type {
   AuthState,
   DashboardAnalytics,
-  DashboardPayload,
   ManagedSite,
   MonthlyPaymentRecord,
   PaymentMethod,
@@ -36,6 +35,21 @@ import type {
   SiteCategory,
   StudioSettings,
 } from './types.ts';
+import {
+  checkAllSitesHealth,
+  checkSingleSiteHealth,
+  claimPasscode,
+  deleteManagedSite,
+  deleteSaleRecord,
+  fetchDashboardData,
+  getAuthStatus,
+  loginPasscode,
+  paySiteMonthly,
+  saveManagedSite,
+  saveSaleRecord,
+  saveStudioSettings,
+  toggleSiteLock,
+} from './utils/apiClient.ts';
 import { daysUntilDate, formatBillingCountdown, formatShortDate } from './utils/formatters.ts';
 
 const loadResumenTab = () =>
@@ -184,39 +198,25 @@ export default function App() {
   const checkAuthStatus = useCallback(async () => {
     setAuthChecking(true);
     setAuthBootError('');
-    for (let attempt = 0; attempt < 2; attempt += 1) {
-      try {
-        const res = await fetch('/api/auth/status', { cache: 'no-store' });
-        if (res.ok) {
-          const data = (await res.json()) as AuthState & {
-            studioName?: string;
-            ownerFullName?: string;
-            tagline?: string;
-          };
-          setAuth({
-            isAuthenticated: data.isAuthenticated,
-            needsInitialClaim: data.needsInitialClaim,
-            usesEnvPasscode: data.usesEnvPasscode,
-            ownerName: data.ownerName,
-          });
-          setSettings((prev) => ({
-            ...prev,
-            studioName: data.studioName || prev.studioName,
-            ownerFullName: data.ownerFullName || prev.ownerFullName,
-            tagline: data.tagline || prev.tagline,
-          }));
-          setAuthChecking(false);
-          return;
-        }
-      } catch {
-        // retry once on cold start
-      }
-      if (attempt === 0) {
-        await new Promise((r) => setTimeout(r, 450));
-      }
+    try {
+      const data = await getAuthStatus();
+      setAuth({
+        isAuthenticated: data.isAuthenticated,
+        needsInitialClaim: data.needsInitialClaim,
+        usesEnvPasscode: data.usesEnvPasscode,
+        ownerName: data.ownerName,
+      });
+      setSettings((prev) => ({
+        ...prev,
+        studioName: data.studioName || prev.studioName,
+        ownerFullName: data.ownerFullName || prev.ownerFullName,
+        tagline: data.tagline || prev.tagline,
+      }));
+    } catch {
+      setAuthBootError('No se pudo verificar el estado de acceso. Reintenta en unos segundos.');
+    } finally {
+      setAuthChecking(false);
     }
-    setAuthBootError('No se pudo verificar el estado de acceso. Reintenta en unos segundos.');
-    setAuthChecking(false);
   }, []);
 
   const fetchDashboard = useCallback(async () => {
@@ -224,24 +224,18 @@ export default function App() {
     setLoading(true);
     setLoadError('');
     try {
-      const res = await fetch('/api/dashboard', {
-        headers: { Authorization: `Bearer ${authToken}` },
-      });
-      if (res.status === 401) {
-        setAuthToken(null);
-        setAuth((prev) => ({ ...prev, isAuthenticated: false }));
-        return;
-      }
-      if (!res.ok) {
-        throw new Error('No se pudo cargar la información del servidor.');
-      }
-      const data = (await res.json()) as DashboardPayload;
+      const data = await fetchDashboardData(authToken);
       setSites(data.sites);
       setSales(data.sales);
       setMonthlyPayments(data.monthlyPayments || []);
       if (data.settings) setSettings(data.settings);
       setAuth(data.auth);
     } catch (err) {
+      if (err instanceof Error && err.message === 'UNAUTHORIZED') {
+        setAuthToken(null);
+        setAuth((prev) => ({ ...prev, isAuthenticated: false }));
+        return;
+      }
       setLoadError(
         err instanceof Error ? err.message : 'Error inesperado al cargar los datos.'
       );
@@ -285,36 +279,19 @@ export default function App() {
 
     setGateSubmitting(true);
     try {
-      const endpoint = auth.needsInitialClaim ? '/api/auth/claim' : '/api/auth/login';
-      const payload = auth.needsInitialClaim
-        ? { ownerName: settings.ownerFullName || 'Luis Perez', passcode: gatePasscode }
-        : { passcode: gatePasscode };
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const rawText = await res.text();
-      let data: { error?: string; token?: string; auth?: AuthState } = {};
-      try {
-        data = rawText ? (JSON.parse(rawText) as typeof data) : {};
-      } catch {
-        setGateError(`Respuesta inesperada del servidor (HTTP ${res.status}).`);
-        return;
-      }
-      if (!res.ok || !data.token || !data.auth) {
-        if (res.status === 409) {
-          await checkAuthStatus();
-        }
-        setGateError(data.error || 'Clave incorrecta.');
-        return;
-      }
+      const result = auth.needsInitialClaim
+        ? await claimPasscode(settings.ownerFullName || 'Luis Perez', gatePasscode)
+        : await loginPasscode(gatePasscode);
       setGatePasscode('');
       setGateConfirm('');
-      setAuth(data.auth);
-      setAuthToken(data.token);
-    } catch {
-      setGateError('Error de conexión con el servidor.');
+      setAuth(result.auth);
+      setAuthToken(result.token);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Clave incorrecta.';
+      if (msg.toLowerCase().includes('ya fue configurada')) {
+        await checkAuthStatus();
+      }
+      setGateError(msg);
     } finally {
       setGateSubmitting(false);
     }
@@ -330,14 +307,6 @@ export default function App() {
     },
     [auth.isAuthenticated]
   );
-
-  const authHeaders = useCallback((): Record<string, string> => {
-    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
-    if (authToken) {
-      headers.Authorization = `Bearer ${authToken}`;
-    }
-    return headers;
-  }, [authToken]);
 
   const handleSaveSite = useCallback(
     async (payload: {
@@ -356,25 +325,8 @@ export default function App() {
       ownerLabel: string;
     }): Promise<string | null> => {
       const isEdit = Boolean(payload.id);
-      const endpoint = isEdit ? `/api/sites/${payload.id}` : '/api/sites';
-      const method = isEdit ? 'PATCH' : 'POST';
-
       try {
-        const res = await fetch(endpoint, {
-          method,
-          headers: authHeaders(),
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (res.status === 401) {
-          setAuth((prev) => ({ ...prev, isAuthenticated: false }));
-          setAuthToken(null);
-          setAuthModalOpen(true);
-          return data.error || 'Inicia sesión como propietario.';
-        }
-        if (!res.ok) {
-          return data.error || 'No se pudo guardar la página.';
-        }
+        const data = await saveManagedSite(authToken, payload);
         if (isEdit) {
           setSites((prev) => prev.map((s) => (s.id === data.id ? data : s)));
           showFeedback('success', `Página "${data.name}" actualizada.`);
@@ -383,11 +335,18 @@ export default function App() {
           showFeedback('success', `Página "${data.name}" agregada a ${settings.studioName}.`);
         }
         return null;
-      } catch {
-        return 'Error de conexión con el servidor.';
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : 'No se pudo guardar la página.';
+        if (msg.startsWith('UNAUTHORIZED:')) {
+          setAuth((prev) => ({ ...prev, isAuthenticated: false }));
+          setAuthToken(null);
+          setAuthModalOpen(true);
+          return msg.replace('UNAUTHORIZED:', '');
+        }
+        return msg;
       }
     },
-    [authHeaders, settings.studioName, showFeedback]
+    [authToken, settings.studioName, showFeedback]
   );
 
   const handleDeleteSite = useCallback(
@@ -397,21 +356,14 @@ export default function App() {
         return;
       }
       try {
-        const res = await fetch(`/api/sites/${siteId}`, {
-          method: 'DELETE',
-          headers: authHeaders(),
-        });
-        if (!res.ok) {
-          showFeedback('error', 'No se pudo eliminar la página.');
-          return;
-        }
+        await deleteManagedSite(authToken, siteId);
         setSites((prev) => prev.filter((s) => s.id !== siteId));
         showFeedback('success', 'Página eliminada correctamente.');
-      } catch {
-        showFeedback('error', 'Error de conexión al eliminar.');
+      } catch (err) {
+        showFeedback('error', err instanceof Error ? err.message : 'No se pudo eliminar la página.');
       }
     },
-    [auth.isAuthenticated, authHeaders, showFeedback]
+    [auth.isAuthenticated, authToken, showFeedback]
   );
 
   const handlePayMonthly = useCallback(
@@ -422,16 +374,7 @@ export default function App() {
       }
       setPayingSiteIds((prev) => ({ ...prev, [site.id]: true }));
       try {
-        const res = await fetch(`/api/sites/${site.id}/pay-monthly`, {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ amountUsd: site.monthlyFeeUsd }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          showFeedback('error', data.error || 'No se pudo registrar la mensualidad.');
-          return;
-        }
+        const data = await paySiteMonthly(authToken, site);
         setSites((prev) => prev.map((s) => (s.id === data.site.id ? data.site : s)));
         setMonthlyPayments((prev) => [data.payment, ...prev]);
         showFeedback(
@@ -440,13 +383,16 @@ export default function App() {
             data.site.nextBillingDate
           )}.`
         );
-      } catch {
-        showFeedback('error', 'Error de conexión al registrar pago.');
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error ? err.message : 'No se pudo registrar la mensualidad.'
+        );
       } finally {
         setPayingSiteIds((prev) => ({ ...prev, [site.id]: false }));
       }
     },
-    [auth.isAuthenticated, authHeaders, showFeedback]
+    [auth.isAuthenticated, authToken, showFeedback]
   );
 
   const handleToggleLock = useCallback(
@@ -457,15 +403,7 @@ export default function App() {
       lockMessage: string
     ): Promise<string | null> => {
       try {
-        const res = await fetch(`/api/sites/${siteId}/toggle-lock`, {
-          method: 'POST',
-          headers: authHeaders(),
-          body: JSON.stringify({ locked, lockReason, lockMessage }),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          return data.error || 'No se pudo cambiar el estado de bloqueo.';
-        }
+        const data = await toggleSiteLock(authToken, siteId, locked, lockReason, lockMessage);
         setSites((prev) => prev.map((s) => (s.id === data.id ? data : s)));
         showFeedback(
           'success',
@@ -474,11 +412,11 @@ export default function App() {
             : `"${data.name}" encendida y activa nuevamente.`
         );
         return null;
-      } catch {
-        return 'Error de conexión con el servidor.';
+      } catch (err) {
+        return err instanceof Error ? err.message : 'No se pudo cambiar el estado de bloqueo.';
       }
     },
-    [authHeaders, showFeedback]
+    [authToken, showFeedback]
   );
 
   const handleCheckSiteHealth = useCallback(
@@ -489,15 +427,7 @@ export default function App() {
       }
       setCheckingSiteIds((prev) => ({ ...prev, [siteId]: true }));
       try {
-        const res = await fetch(`/api/sites/${siteId}/health-check`, {
-          method: 'POST',
-          headers: authHeaders(),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          showFeedback('error', data.error || 'Error al comprobar funcionamiento.');
-          return;
-        }
+        const data = await checkSingleSiteHealth(authToken, siteId);
         setSites((prev) => prev.map((s) => (s.id === data.id ? data : s)));
         showFeedback(
           'success',
@@ -505,13 +435,16 @@ export default function App() {
             data.lastHttpCode ? `HTTP ${data.lastHttpCode}` : 'Sin respuesta'
           }).`
         );
-      } catch {
-        showFeedback('error', 'No se pudo ejecutar la comprobación.');
+      } catch (err) {
+        showFeedback(
+          'error',
+          err instanceof Error ? err.message : 'Error al comprobar funcionamiento.'
+        );
       } finally {
         setCheckingSiteIds((prev) => ({ ...prev, [siteId]: false }));
       }
     },
-    [auth.isAuthenticated, authHeaders, showFeedback]
+    [auth.isAuthenticated, authToken, showFeedback]
   );
 
   const handleCheckAllHealth = useCallback(async () => {
@@ -521,25 +454,18 @@ export default function App() {
     }
     setCheckingAll(true);
     try {
-      const res = await fetch('/api/sites/health-check-all', {
-        method: 'POST',
-        headers: authHeaders(),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        showFeedback('error', data.error || 'No se pudieron comprobar los sitios.');
-        return;
-      }
-      if (Array.isArray(data.sites)) {
-        setSites(data.sites);
-        showFeedback('success', `Se comprobó el funcionamiento de ${data.sites.length} páginas.`);
-      }
-    } catch {
-      showFeedback('error', 'Error de conexión al comprobar las páginas.');
+      const updatedSites = await checkAllSitesHealth(authToken);
+      setSites(updatedSites);
+      showFeedback('success', `Se comprobó el funcionamiento de ${updatedSites.length} páginas.`);
+    } catch (err) {
+      showFeedback(
+        'error',
+        err instanceof Error ? err.message : 'No se pudieron comprobar los sitios.'
+      );
     } finally {
       setCheckingAll(false);
     }
-  }, [auth.isAuthenticated, authHeaders, showFeedback]);
+  }, [auth.isAuthenticated, authToken, showFeedback]);
 
   const handleSaveSale = useCallback(
     async (payload: {
@@ -556,19 +482,8 @@ export default function App() {
       status: SaleStatus;
     }): Promise<string | null> => {
       const isEdit = Boolean(payload.id);
-      const endpoint = isEdit ? `/api/sales/${payload.id}` : '/api/sales';
-      const method = isEdit ? 'PATCH' : 'POST';
-
       try {
-        const res = await fetch(endpoint, {
-          method,
-          headers: authHeaders(),
-          body: JSON.stringify(payload),
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          return data.error || 'No se pudo guardar la venta.';
-        }
+        const data = await saveSaleRecord(authToken, payload);
         if (isEdit) {
           setSales((prev) => prev.map((s) => (s.id === data.id ? data : s)));
           showFeedback('success', 'Registro de venta actualizado.');
@@ -577,11 +492,11 @@ export default function App() {
           showFeedback('success', `Venta registrada en ${data.siteName}.`);
         }
         return null;
-      } catch {
-        return 'Error de conexión con el servidor.';
+      } catch (err) {
+        return err instanceof Error ? err.message : 'No se pudo guardar la venta.';
       }
     },
-    [authHeaders, showFeedback]
+    [authToken, showFeedback]
   );
 
   const handleDeleteSale = useCallback(
@@ -591,21 +506,14 @@ export default function App() {
         return;
       }
       try {
-        const res = await fetch(`/api/sales/${saleId}`, {
-          method: 'DELETE',
-          headers: authHeaders(),
-        });
-        if (!res.ok) {
-          showFeedback('error', 'No se pudo eliminar la venta.');
-          return;
-        }
+        await deleteSaleRecord(authToken, saleId);
         setSales((prev) => prev.filter((s) => s.id !== saleId));
         showFeedback('success', 'Venta eliminada del historial.');
-      } catch {
-        showFeedback('error', 'Error de conexión al eliminar venta.');
+      } catch (err) {
+        showFeedback('error', err instanceof Error ? err.message : 'No se pudo eliminar la venta.');
       }
     },
-    [auth.isAuthenticated, authHeaders, showFeedback]
+    [auth.isAuthenticated, authToken, showFeedback]
   );
 
   const handleSaveSettings = useCallback(
@@ -615,21 +523,15 @@ export default function App() {
         return 'Inicia sesión para guardar ajustes.';
       }
       try {
-        const res = await fetch('/api/settings', {
-          method: 'PATCH',
-          headers: authHeaders(),
-          body: JSON.stringify(next),
-        });
-        const data = await res.json();
-        if (!res.ok) return data.error || 'No se pudieron guardar los ajustes.';
-        setSettings(data);
+        const saved = await saveStudioSettings(authToken, next);
+        setSettings(saved);
         showFeedback('success', 'Ajustes del estudio actualizados.');
         return null;
-      } catch {
-        return 'Error de conexión al guardar ajustes.';
+      } catch (err) {
+        return err instanceof Error ? err.message : 'No se pudieron guardar los ajustes.';
       }
     },
-    [auth.isAuthenticated, authHeaders, showFeedback]
+    [auth.isAuthenticated, authToken, showFeedback]
   );
 
   const handleOpenNewSale = useCallback(() => {
@@ -857,7 +759,10 @@ export default function App() {
                     type={gateShowPass ? 'text' : 'password'}
                     required
                     value={gatePasscode}
-                    onChange={(e) => setGatePasscode(e.target.value)}
+                    onChange={(e) => {
+                      setGatePasscode(e.target.value);
+                      if (gateError) setGateError('');
+                    }}
                     placeholder="••••••••"
                     className="w-full rounded-lg border border-slate-200 bg-white py-2.5 pl-3.5 pr-10 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0E1117] dark:text-white"
                   />
@@ -881,7 +786,10 @@ export default function App() {
                     type={gateShowPass ? 'text' : 'password'}
                     required
                     value={gateConfirm}
-                    onChange={(e) => setGateConfirm(e.target.value)}
+                    onChange={(e) => {
+                      setGateConfirm(e.target.value);
+                      if (gateError) setGateError('');
+                    }}
                     placeholder="••••••••"
                     className="mt-1.5 w-full rounded-lg border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 focus:border-blue-500 focus:outline-none dark:border-slate-700 dark:bg-[#0E1117] dark:text-white"
                   />
@@ -1072,6 +980,7 @@ export default function App() {
                     setSites([]);
                     setSales([]);
                     setMonthlyPayments([]);
+                    setGateError('');
                     setAuth((prev) => ({ ...prev, isAuthenticated: false }));
                   }}
                   title="Bloquear panel y salir"

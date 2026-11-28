@@ -22,6 +22,7 @@ import type {
   SiteCategory,
   StudioSettings,
 } from '../types.ts';
+import { changePasscode, claimPasscode, loginPasscode } from '../utils/apiClient.ts';
 import { displayDomain, displayRepoPath, isSafeHttpUrl } from '../utils/formatters.ts';
 
 const CATEGORIES: SiteCategory[] = [
@@ -87,22 +88,13 @@ export function OwnerAuthModal({
     setError('');
     setSubmitting(true);
     try {
-      const endpoint = auth.needsInitialClaim ? '/api/auth/claim' : '/api/auth/login';
-      const payload = auth.needsInitialClaim ? { ownerName, passcode } : { passcode };
-      const res = await fetch(endpoint, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setError(data.error || 'No se pudo verificar el acceso.');
-        return;
-      }
-      onAuthenticated(data.token, data.auth);
+      const result = auth.needsInitialClaim
+        ? await claimPasscode(ownerName, passcode)
+        : await loginPasscode(passcode);
+      onAuthenticated(result.token, result.auth);
       onClose();
-    } catch {
-      setError('Error de conexión con el servidor.');
+    } catch (err) {
+      setError(err instanceof Error ? err.message : 'No se pudo verificar el acceso.');
     } finally {
       setSubmitting(false);
     }
@@ -1428,25 +1420,13 @@ export function SettingsModal({
     }
     setChangingPass(true);
     try {
-      const res = await fetch('/api/auth/change-passcode', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          ...(authToken ? { Authorization: `Bearer ${authToken}` } : {}),
-        },
-        body: JSON.stringify({ currentPasscode, newPasscode }),
-      });
-      const data = await res.json();
-      if (!res.ok) {
-        setPassError(data.error || 'No se pudo actualizar la clave.');
-        return;
-      }
+      await changePasscode(authToken, currentPasscode, newPasscode);
       setPassMsg('Clave de ingreso actualizada correctamente.');
       setCurrentPasscode('');
       setNewPasscode('');
       setShowPassChange(false);
-    } catch {
-      setPassError('Error de conexión con el servidor.');
+    } catch (err) {
+      setPassError(err instanceof Error ? err.message : 'No se pudo actualizar la clave.');
     } finally {
       setChangingPass(false);
     }
