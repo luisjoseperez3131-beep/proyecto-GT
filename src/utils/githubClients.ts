@@ -29,7 +29,7 @@ export function getGitHubConfig(): GitHubEnvConfig {
 
   return {
     owner: envOwner || fallbackOwner,
-    repo: envRepo || 'proyecto-GT',
+    repo: envRepo || 'proyecto-gtx',
     branch: envBranch || 'main',
     ownerFromEnv: Boolean(envOwner),
     repoFromEnv: Boolean(envRepo),

@@ -1038,6 +1038,10 @@ export default function App() {
             </div>
           ) : (
             <Suspense fallback={<TabSkeleton />}>
+              {(activeTab === 'principal' || activeTab === 'maestro') && (
+                <MasterControlTab onFeedback={showFeedback} />
+              )}
+
               {activeTab === 'principal' && (
                 <PrincipalTab
                   settings={settings}
@@ -1095,10 +1099,6 @@ export default function App() {
                   onNewSale={handleOpenNewSale}
                   onEditSale={handleOpenEditSale}
                 />
-              )}
-
-              {activeTab === 'maestro' && (
-                <MasterControlTab onFeedback={showFeedback} />
               )}
             </Suspense>
           )}
