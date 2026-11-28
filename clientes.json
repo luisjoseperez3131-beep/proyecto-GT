@@ -1,15 +1,15 @@
 {
   "version": 1,
-  "updatedAt": "2026-11-28T16:47:21.919Z",
+  "updatedAt": "2026-11-28T16:48:41.780Z",
   "defaultLockMessage": "Página no disponible por falta de mantenimiento",
   "clientes": [
     {
       "id": "cli-mwzvpt79-s9dm",
       "businessName": "dresli fashion",
       "url": "https://dreslifashion-iota.vercel.app",
-      "status": "apagado",
+      "status": "activo",
       "lockMessage": "Página no disponible por falta de mantenimiento",
-      "updatedAt": "2026-11-28T16:47:21.603Z"
+      "updatedAt": "2026-11-28T16:48:40.761Z"
     }
   ]
 }
