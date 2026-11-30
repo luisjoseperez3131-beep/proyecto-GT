@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useState } from 'react';
+import { memo, useCallback, useEffect, useState, type ReactNode } from 'react';
 import {
   CheckCircle2,
   ExternalLink,
@@ -26,10 +26,12 @@ import {
 
 interface MasterControlTabProps {
   onFeedback: (type: 'success' | 'error', text: string) => void;
+  children?: ReactNode;
 }
 
 export const MasterControlTab = memo(function MasterControlTab({
   onFeedback,
+  children,
 }: MasterControlTabProps) {
   const [config, setConfig] = useState(() => getGitHubConfig());
   const [savedPat, setSavedPat] = useState(() => getStoredGitHubPat());
@@ -411,6 +413,8 @@ export const MasterControlTab = memo(function MasterControlTab({
           {syncError}
         </div>
       )}
+
+      {children}
 
       {/* 2. Control de Clientes Section */}
       <section className="rounded-2xl border border-slate-200 bg-white p-6 dark:border-slate-800/80 dark:bg-[#131720]">

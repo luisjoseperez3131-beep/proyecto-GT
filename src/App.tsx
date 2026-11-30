@@ -1061,8 +1061,7 @@ export default function App() {
               )}
 
               {activeTab === 'paginas' && (
-                <div className="space-y-6">
-                  <MasterControlTab onFeedback={showFeedback} />
+                <MasterControlTab onFeedback={showFeedback}>
                   <SitesTab
                     totalSitesCount={sites.length}
                     filteredSites={filteredSites}
@@ -1082,7 +1081,7 @@ export default function App() {
                     onOpenLockModal={handleOpenLockModal}
                     onEditSite={handleOpenEditSite}
                   />
-                </div>
+                </MasterControlTab>
               )}
 
               {activeTab === 'ventas' && (
